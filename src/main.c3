@@ -148,23 +148,34 @@ fn void? fetch_github(Curl* curl, String username, HeatMap* heatmap)
 
 fn void? render_svg(HeatMap* heatmap, Theme* theme, OutStream out)
 {
-
+	uint total    = 0;
 	int rows      = 7;
 	int start_row = (heatmap.start_date.weekday.ordinal + 1) % rows;
 	int cols      = (start_row + heatmap.cells.len + rows - 1) / rows;
 
 	int cell_size   = 10;
 	int cell_gap    = 2;
-	int grid_width  = cols * (cell_size + cell_gap) - cell_gap;
-	int grid_height = rows * (cell_size + cell_gap) - cell_gap;
+	int font_size   = 9;
+	int pad         = 8;
+	int section_gap = 6;
 
-	int font_size = 9;
-	int month_h   = 15;
-	int weekday_w = 25;
+	int grid_w    = cols * (cell_size + cell_gap) - cell_gap;
+	int grid_h    = rows * (cell_size + cell_gap) - cell_gap;
+	int month_h   = font_size;
+	int weekday_w = 20;
+	int footer_h  = max(font_size, cell_size);
 
-	int pad    = 8;
-	int width  = pad + weekday_w + grid_width + pad;
-	int height = pad + month_h + grid_height + pad;
+	int grid_x    = pad + weekday_w + section_gap;
+	int grid_y    = pad + month_h + section_gap;
+	int month_x   = grid_x;
+	int month_y   = pad;
+	int weekday_x = pad;
+	int weekday_y = grid_y;
+	int footer_x  = grid_x;
+	int footer_y  = grid_y + grid_h + section_gap;
+
+	int width  = grid_x + grid_w + pad;
+	int height = footer_y + footer_h + pad;
 
 	@pool()
 	{
@@ -191,9 +202,11 @@ fn void? render_svg(HeatMap* heatmap, Theme* theme, OutStream out)
   }
 </style>`, font_size);
 
+		// background
 		svg.appendfn(`<rect width="%d" height="%d" rx="2" fill="#24273a" />`, width, height);
 
-		svg.appendfn(`<g transform="translate(%d, %d)">`, pad + weekday_w, pad);
+		// month
+		svg.appendfn(`<g transform="translate(%d, %d)">`, month_x, month_y);
 		int min_cols     = 2;
 		Month prev_month = heatmap.start_date.month;
 
@@ -202,7 +215,7 @@ fn void? render_svg(HeatMap* heatmap, Theme* theme, OutStream out)
 		{
 			svg.appendfn(
 				`  <text x="0" y="%d" dominant-baseline="central">%s</text>`,
-				font_size / 2,
+				month_h / 2,
 				heatmap.start_date.month.abbrev,
 			);
 		}
@@ -218,7 +231,7 @@ fn void? render_svg(HeatMap* heatmap, Theme* theme, OutStream out)
 				svg.appendfn(
 					`  <text x="%d" y="%d" dominant-baseline="central">%s</text>`,
 					x,
-					font_size / 2,
+					month_h / 2,
 					month.abbrev,
 				);
 				prev_month = month;
@@ -226,22 +239,26 @@ fn void? render_svg(HeatMap* heatmap, Theme* theme, OutStream out)
 		}
 		svg.appendfn(`</g>`);
 
+		// weekday
 		svg.appendfn(
 			`<g transform="translate(%d, %d)">
   <text x="0" y="%d" dominant-baseline="central">Mon</text>
   <text x="0" y="%d" dominant-baseline="central">Wed</text>
   <text x="0" y="%d" dominant-baseline="central">Fri</text>
 </g>`,
-			pad,
-			pad + month_h,
-			cell_size + cell_gap + cell_size / 2,
+			weekday_x,
+			weekday_y,
+			(cell_size + cell_gap) * 1 + cell_size / 2,
 			(cell_size + cell_gap) * 3 + cell_size / 2,
 			(cell_size + cell_gap) * 5 + cell_size / 2,
 		);
 
-		svg.appendfn(`<g transform="translate(%d, %d)">`, pad + weekday_w, pad + month_h);
+		// grid
+		svg.appendfn(`<g transform="translate(%d, %d)">`, grid_x, grid_y);
 		foreach (int idx, &cell : heatmap.cells)
 		{
+			total += cell.count;
+
 			int col = (start_row + idx) / rows;
 			int row = (start_row + idx) % rows;
 
@@ -259,6 +276,50 @@ fn void? render_svg(HeatMap* heatmap, Theme* theme, OutStream out)
 				fill,
 			);
 		}
+		svg.appendfn(`</g>`);
+
+
+		// footer
+		int legend_gap = 5;
+
+		int more_w   = 25;
+		int levels_w = (int)theme.levels.len * (cell_size + cell_gap) - cell_gap;
+
+		int more_x   = grid_w - more_w;
+		int levels_x = more_x - legend_gap - levels_w;
+		int less_x   = levels_x - legend_gap;
+
+		int text_y   = footer_h / 2;
+		int levels_y = (footer_h - cell_size) / 2;
+
+		svg.appendfn(`<g transform="translate(%d, %d)">`, footer_x, footer_y);
+		svg.appendfn(
+			`  <text x="0" y="%d" dominant-baseline="central">%d contributions in the last 12 months</text>`,
+			text_y,
+			total,
+		);
+
+		svg.appendfn(
+			`  <text x="%d" y="%d" dominant-baseline="central" text-anchor="end">Less</text>`,
+			less_x,
+			text_y,
+		);
+		foreach (int idx, level : theme.levels)
+		{
+			svg.appendfn(
+				`  <rect x="%d" y="%d" rx="2" width="%d" height="%d" fill="%s" />`,
+				levels_x + idx * (cell_size + cell_gap),
+				levels_y,
+				cell_size,
+				cell_size,
+				level,
+			);
+		}
+		svg.appendfn(
+			`  <text x="%d" y="%d" dominant-baseline="central">More</text>`,
+			more_x,
+			text_y,
+		);
 		svg.appendfn(`</g>`);
 
 		svg.append(`</svg>`);
